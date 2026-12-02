@@ -9,11 +9,22 @@ import gradio as gr
 import numpy as np
 from PIL import Image
 
+try:
+    import spaces
+
+    @spaces.GPU
+    def _zerogpu_healthcheck():
+        return None
+except ImportError:
+    pass
+
 from .config import CLASS_LABELS, MODEL_PATH, REFERABLE_THRESHOLD
 from .gradcam import predict_and_generate_gradcam
+from .llm_explainer import generate_multilingual_explanation, is_llm_configured
 from .predictor import prediction_from_probabilities
 from .preprocessing import preprocess_fundus
 from .quality_check import check_image_quality
+from .report import save_pdf_report
 
 
 def _quality_card(result: dict) -> str:
@@ -96,19 +107,36 @@ def _empty_result() -> str:
     )
 
 
+def _default_explanation_message() -> str:
+    if is_llm_configured():
+        return "Upload and analyze a fundus image, then click 'Generate explanation'."
+    return "This interface will be connected after an LLM provider and API key are configured."
+
+
 def build_screening_ui(model, model_startup_error: str | None) -> gr.Blocks:
     """Build the dashboard while receiving the already initialized model."""
 
-    def analyze_image(image_path: str | None, progress=gr.Progress()):
+    def analyze_image(
+        image_path: str | None,
+        selected_language: str,
+        explanation_text: str,
+        progress=gr.Progress(),
+    ):
+        no_download = gr.update(value=None, interactive=False)
+        no_explain = gr.update(interactive=False)
+        default_msg = _default_explanation_message()
         if not image_path:
-            return _empty_quality(), _empty_result(), "", None, None, None, None
+            return _empty_quality(), _empty_result(), "", None, None, None, None, no_download, None, no_explain, default_msg
         path = Path(image_path)
         try:
             with Image.open(path) as image:
                 original = np.asarray(image.convert("RGB").copy())
         except Exception as exc:
             error = f"Could not open this image: {escape(str(exc))}"
-            return _quality_card({"status": "FAIL", "reasons": ["Image file could not be opened."], "width": None}), error, "", None, None, None, None
+            return (
+                _quality_card({"status": "FAIL", "reasons": ["Image file could not be opened."], "width": None}),
+                error, "", None, None, None, None, no_download, None, no_explain, default_msg,
+            )
 
         progress(0.08, desc="Checking image quality")
         quality = check_image_quality(path)
@@ -117,13 +145,13 @@ def build_screening_ui(model, model_startup_error: str | None) -> gr.Blocks:
             return quality_html, (
                 "<section class='screening-card failed'><div class='screening-eyebrow'>Screening result</div>"
                 "<div class='screening-title'>Analysis paused</div><p class='screening-note'>The image did not pass the project's quality checks, so no model prediction was made.</p></section>"
-            ), "", original, None, None, None
+            ), "", original, None, None, None, no_download, None, no_explain, default_msg
         if model is None:
             return quality_html, (
                 f"<section class='screening-card failed'><div class='screening-title'>Model unavailable</div>"
                 f"<p class='screening-note'>{escape(model_startup_error or 'Model weights could not be loaded.')}</p>"
                 f"<p class='screening-note'>Expected checkpoint: {escape(str(MODEL_PATH))}</p></section>"
-            ), "", original, None, None, None
+            ), "", original, None, None, None, no_download, None, no_explain, default_msg
 
         try:
             progress(0.25, desc="Preparing retinal image")
@@ -131,6 +159,31 @@ def build_screening_ui(model, model_startup_error: str | None) -> gr.Blocks:
             progress(0.45, desc="Running ResNet50 and Grad-CAM")
             scores, heatmap, overlay = predict_and_generate_gradcam(model, prepared)
             prediction = prediction_from_probabilities(scores, REFERABLE_THRESHOLD)
+            llm_ready = is_llm_configured()
+            ready_explanation = (
+                "Analysis complete. Select a language and click 'Generate explanation'."
+                if llm_ready else (explanation_text or default_msg)
+            )
+            report_path = save_pdf_report(
+                image_name=path.name,
+                quality=quality,
+                prediction=prediction,
+                original=original,
+                processed=prepared.display_rgb,
+                heatmap=heatmap,
+                overlay=overlay,
+                language=selected_language or "English",
+                explanation=ready_explanation,
+            )
+            state_payload = {
+                "image_name": path.name,
+                "quality": quality,
+                "prediction": prediction,
+                "original": original,
+                "processed": prepared.display_rgb,
+                "heatmap": heatmap,
+                "overlay": overlay,
+            }
             progress(1.0, desc="Analysis complete")
             return (
                 quality_html,
@@ -140,13 +193,17 @@ def build_screening_ui(model, model_startup_error: str | None) -> gr.Blocks:
                 prepared.display_rgb,
                 heatmap,
                 overlay,
+                gr.update(value=report_path, interactive=True),
+                state_payload,
+                gr.update(interactive=llm_ready),
+                ready_explanation,
             )
         except Exception as exc:
             error = escape(str(exc))
             return quality_html, (
                 f"<section class='screening-card failed'><div class='screening-title'>Analysis failed</div>"
                 f"<p class='screening-note'>{error}</p></section>"
-            ), "", original, None, None, None
+            ), "", original, None, None, None, no_download, None, no_explain, default_msg
 
     def reset_results(image_path):
         return (
@@ -158,10 +215,46 @@ def build_screening_ui(model, model_startup_error: str | None) -> gr.Blocks:
             None,
             None,
             None,
+            gr.update(value=None, interactive=False),
+            None,
+            gr.update(interactive=False),
+            _default_explanation_message(),
         )
+
+    def _loading_placeholder():
+        return "<div style='min-height:110px;'></div>", ""
 
     def clear_upload():
         return (None, *reset_results(None))
+
+    def refresh_download_report(state_payload, selected_language: str, explanation_text: str):
+        if not state_payload:
+            return gr.update(value=None, interactive=False)
+        report_path = save_pdf_report(
+            **state_payload,
+            language=selected_language or "English",
+            explanation=explanation_text or "",
+        )
+        return gr.update(value=report_path, interactive=True)
+
+    def handle_generate_explanation(state_payload, selected_language: str):
+        if not state_payload:
+            return "Please upload and analyze a fundus image first.", gr.update(value=None, interactive=False)
+        language = selected_language or "English"
+        try:
+            explanation = generate_multilingual_explanation(
+                state_payload["prediction"],
+                state_payload["quality"],
+                language,
+            )
+        except Exception as exc:
+            explanation = f"Could not generate explanation: {exc}"
+        report_path = save_pdf_report(
+            **state_payload,
+            language=language,
+            explanation=explanation,
+        )
+        return explanation, gr.update(value=report_path, interactive=True)
 
     with gr.Blocks(title="AI_DR | Diabetic Retinopathy Screening") as demo:
         with gr.Column(elem_classes="app-shell"):
@@ -202,6 +295,13 @@ def build_screening_ui(model, model_startup_error: str | None) -> gr.Blocks:
                     gr.Markdown("Predictions are model estimates for research review.", elem_classes="section-caption")
                     result_output = gr.HTML(_empty_result())
                     probability_output = gr.HTML()
+                    download_button = gr.DownloadButton(
+                        "Download PDF Report",
+                        value=None,
+                        variant="secondary",
+                        interactive=False,
+                        elem_classes="download-button",
+                    )
 
             gr.Markdown("### Image Analysis & Explainability", elem_classes="section-heading")
             gr.Markdown(
@@ -229,27 +329,47 @@ def build_screening_ui(model, model_startup_error: str | None) -> gr.Blocks:
                 )
             with gr.Accordion("Methodology and multilingual explanation", open=False, elem_id="methodology", elem_classes="method-panel"):
                 gr.Markdown("The research threshold is configurable and is not clinically optimized. Quality checks are image heuristics, not a medical validation step.", elem_classes="method-copy")
-                gr.Markdown("#### Multilingual explanation (planned)")
+                gr.Markdown("#### Multilingual explanation" if is_llm_configured() else "#### Multilingual explanation (planned)")
                 with gr.Row():
-                    gr.Dropdown(choices=["English", "Hindi", "Telugu", "Tamil", "Kannada", "Bengali"], value="English", label="Explanation language", scale=1)
-                    gr.Button("Generate explanation", interactive=False, scale=1)
-                gr.Textbox(label="LLM explanation", value="This interface will be connected after an LLM provider and API key are configured.", lines=3, interactive=False)
+                    language_dropdown = gr.Dropdown(choices=["English", "Hindi", "Telugu", "Tamil", "Kannada", "Bengali"], value="English", label="Explanation language", scale=1)
+                    generate_explanation_button = gr.Button("Generate explanation", interactive=False, scale=1)
+                explanation_box = gr.Textbox(label="LLM explanation", value=_default_explanation_message(), lines=4, interactive=False)
 
+            latest_result_state = gr.State(None)
             gr.HTML(
                 "<footer class='research-footer'><strong>Research-use disclaimer:</strong> This application is an academic research prototype and is not clinically validated. Its predictions must not be used as a substitute for professional medical examination or diagnosis.</footer>"
             )
 
         outputs = [analyze_button, quality_output, result_output, probability_output,
-                   original_output, processed_output, heatmap_output, overlay_output]
+                   original_output, processed_output, heatmap_output, overlay_output,
+                   download_button, latest_result_state, generate_explanation_button, explanation_box]
         image_input.change(reset_results, inputs=image_input, outputs=outputs, queue=False)
         clear_button.click(clear_upload, outputs=[image_input, *outputs], queue=False)
         analyze_button.click(
+            _loading_placeholder,
+            inputs=None,
+            outputs=[result_output, probability_output],
+            queue=False,
+            show_progress="hidden",
+        ).then(
             analyze_image,
-            inputs=image_input,
+            inputs=[image_input, language_dropdown, explanation_box],
             outputs=outputs[1:],
             concurrency_limit=1,
             show_progress="full",
+            show_progress_on=result_output,
             scroll_to_output=True,
+        )
+        generate_explanation_button.click(
+            handle_generate_explanation,
+            inputs=[latest_result_state, language_dropdown],
+            outputs=[explanation_box, download_button],
+        )
+        language_dropdown.change(
+            refresh_download_report,
+            inputs=[latest_result_state, language_dropdown, explanation_box],
+            outputs=download_button,
+            queue=False,
         )
     return demo
 

@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+_GRADIO_TMP = Path(__file__).resolve().parent / ".gradio_tmp"
+_GRADIO_TMP.mkdir(exist_ok=True)
+os.environ.setdefault("GRADIO_TEMP_DIR", str(_GRADIO_TMP))
+
 import gradio as gr
 
 from src.predictor import load_model

@@ -28,21 +28,60 @@ CUSTOM_CSS = r"""
   --input-background-fill: #FFFFFF !important;
   --input-text-color: #172B4D !important;
   --input-placeholder-color: #62748A !important;
+  --background-fill-primary: #FFFFFF !important;
+  --background-fill-secondary: #F5F8FA !important;
+  --border-color-primary: #E2E8F0 !important;
   --button-secondary-background-fill: #FFFFFF !important;
   --button-secondary-text-color: #172B4D !important;
   --color-accent: #087F8C !important;
   background: var(--ai-bg) !important;
   color: var(--ai-text) !important;
 }
-body { background: #F5F8FA !important; color: #172B4D !important; color-scheme: light !important; }
-.gradio-container { max-width: 1440px !important; font-family: Inter, Manrope, ui-sans-serif, system-ui, sans-serif !important; }
+html, body, gradio-app, .main {
+  background: #F5F8FA !important;
+  color: #172B4D !important;
+  color-scheme: light !important;
+  margin: 0 !important;
+  width: 100% !important;
+  overflow-x: hidden !important;
+}
+.gradio-container {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin: 0 auto !important;
+  box-sizing: border-box !important;
+  font-family: Inter, Manrope, ui-sans-serif, system-ui, sans-serif !important;
+}
 .gradio-container * { font-family: Inter, Manrope, ui-sans-serif, system-ui, sans-serif; }
 .gradio-container [data-testid="markdown"] :is(h1,h2,h3,h4,p,li,strong,em,a) { color: #172B4D !important; }
 .gradio-container label, .gradio-container summary { color: #172B4D !important; }
 .gradio-container input, .gradio-container textarea, .gradio-container select { color: #172B4D !important; background:#FFFFFF !important; }
 .gradio-container input::placeholder, .gradio-container textarea::placeholder { color:#62748A !important; opacity:1 !important; }
 .gradio-container .secondary { color:#172B4D !important; }
-.app-shell { gap: 18px !important; }
+/* Ensure Gradio dropdown inputs and popup option menus always have white backgrounds and dark text. */
+.gradio-container .wrap,
+.gradio-container .wrap-inner,
+.gradio-container .secondary-wrap,
+.gradio-container [role="listbox"],
+.gradio-container ul.options {
+  background: #FFFFFF !important;
+  color: #172B4D !important;
+  border-color: var(--ai-border) !important;
+}
+.gradio-container [role="option"],
+.gradio-container ul.options li,
+.gradio-container ul.options li.item {
+  background: #FFFFFF !important;
+  color: #172B4D !important;
+}
+.gradio-container [role="option"]:hover,
+.gradio-container [role="option"][aria-selected="true"],
+.gradio-container ul.options li:hover,
+.gradio-container ul.options li.active {
+  background: #EAF5F5 !important;
+  color: #102A43 !important;
+}
+.app-shell { gap: 18px !important; max-width: 1440px !important; width: 100% !important; margin: 0 auto !important; }
 .topbar { display:flex; align-items:center; justify-content:space-between; gap:18px; padding:12px 18px; background:#fff; border:1px solid var(--ai-border); border-radius:14px; box-shadow:0 2px 8px rgba(16,42,67,.04); }
 .brand { display:flex; align-items:center; gap:11px; color:var(--ai-navy); }
 .brand-mark { width:40px; height:40px; display:grid; place-items:center; background:#E8F4F5; border-radius:12px; color:var(--ai-teal); }
@@ -128,6 +167,7 @@ body { background: #F5F8FA !important; color: #172B4D !important; color-scheme: 
 .research-footer { padding:13px 15px; border:1px solid #F0D8A7; border-left:4px solid var(--ai-warning); border-radius:10px; background:#FFF9EC; color:#59451F; font-size:12px; line-height:1.55; }
 .research-footer strong { color:#6F4B00; }
 .error-banner { border:1px solid #F2C5C1; background:#FFF5F4; border-radius:10px; padding:12px 14px; color:#8E2B24; }
+.download-button { margin-top:12px; width:100%; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid #75C8D0 !important; outline-offset:2px !important; }
 @media (max-width: 850px) {
   .topbar { align-items:flex-start; }

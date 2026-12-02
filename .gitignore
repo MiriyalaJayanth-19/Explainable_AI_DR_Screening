@@ -9,6 +9,8 @@ idrid_val/
 **/__pycache__/
 **/.pytest_cache/
 **/.pytest-tmp/
+**/.gradio_tmp/
 .env
 .env.*
 !.env.example
+DOCS/
