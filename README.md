@@ -70,6 +70,9 @@ python -m pytest -q
 
 Tests requiring TensorFlow need the environment above. `test_prediction.py` attempts loading the actual local checkpoint when present.
 
+## Demo Link
+https://huggingface.co/spaces/MLkfc/AI-Explainability_DR_Screening
+
 ## Disclaimer
 
 Academic research prototype only. This system is not clinically validated and must not be used as a diagnosis or to guide treatment. A qualified clinician must interpret retinal images and screening results.
